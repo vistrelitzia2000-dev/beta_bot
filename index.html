@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stickers y descargas</title>
+<style>
+:root{--bg:#f6f7f9;--card:#ffffff;--tx:#1b1f24;--mut:#667085;--bd:#e4e7ec;--ac:#16a34a;--er:#dc2626}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#171a21;--tx:#e8eaed;--mut:#9aa3af;--bd:#2a2f3a;--ac:#22c55e;--er:#f87171}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+main{max-width:520px;margin:0 auto;padding:16px}
+h1{font-size:1.3rem;margin:8px 0 16px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:16px;margin-bottom:14px}
+label{display:block;font-size:.85rem;color:var(--mut);margin:12px 0 4px}
+input,select,button{width:100%;font:inherit;padding:11px 12px;border-radius:10px;border:1px solid var(--bd);background:var(--bg);color:var(--tx)}
+button{background:var(--ac);color:#fff;border:0;font-weight:600;margin-top:12px;cursor:pointer}
+button.sec{background:transparent;color:var(--tx);border:1px solid var(--bd)}
+button:disabled{opacity:.5;cursor:default}
+.row{display:flex;gap:8px}
+.row>*{flex:1}
+.msg{margin-top:10px;font-size:.9rem;min-height:1.2em}
+.err{color:var(--er)}
+.ok{color:var(--ac)}
+.mut{color:var(--mut);font-size:.85rem}
+.code{font-size:2rem;letter-spacing:.15em;text-align:center;font-weight:700;margin:12px 0 4px}
+a.btn{display:block;text-align:center;text-decoration:none;background:var(--ac);color:#fff;padding:11px;border-radius:10px;font-weight:600;margin-top:10px}
+ul{list-style:none;padding:0;margin:8px 0 0}
+li{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid var(--bd);font-size:.9rem}
+li:first-child{border-top:0}
+li span:last-child{text-align:right}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<main>
+  <h1>Stickers y descargas</h1>
+
+  <section id="auth" class="card hidden">
+    <label for="email">Correo</label>
+    <input id="email" type="email" autocomplete="email">
+    <label for="pass">Contraseña (mínimo 8 caracteres)</label>
+    <input id="pass" type="password" autocomplete="current-password" minlength="8">
+    <div class="row">
+      <button id="btn-in" type="button">Entrar</button>
+      <button id="btn-up" type="button" class="sec">Crear cuenta</button>
+    </div>
+    <div id="authmsg" class="msg"></div>
+  </section>
+
+  <section id="wait" class="card hidden">
+    <strong>Cuenta pendiente de aprobación</strong>
+    <p class="mut">Tu cuenta ya está creada, pero el administrador todavía tiene que aprobarla. Esta página se actualiza sola.</p>
+    <button class="sec" type="button" data-logout>Cerrar sesión</button>
+  </section>
+
+  <section id="link" class="card hidden">
+    <strong>Vincula tu WhatsApp</strong>
+    <p class="mut">Para que el bot te pueda enviar los archivos, tienes que escribirle tú primero con un código.</p>
+    <button id="btn-code" type="button">Generar código</button>
+    <div id="codebox" class="hidden">
+      <div class="code" id="code"></div>
+      <a id="wa" class="btn" target="_blank" rel="noopener">Abrir WhatsApp y enviar el código</a>
+      <p class="mut">El código vale 15 minutos. Cuando el bot lo reciba, esta página se actualiza sola.</p>
+    </div>
+    <div id="linkmsg" class="msg"></div>
+    <button class="sec" type="button" data-logout>Cerrar sesión</button>
+  </section>
+
+  <section id="main" class="hidden">
+    <div class="card">
+      <div id="usage" class="mut"></div>
+      <label for="kind">¿Qué quieres hacer?</label>
+      <select id="kind"></select>
+      <div id="f-file">
+        <label for="file">Archivo</label>
+        <input id="file" type="file">
+      </div>
+      <div id="f-audio" class="hidden">
+        <label for="audio">Audio (solo si subes una imagen)</label>
+        <input id="audio" type="file" accept="audio/*">
+      </div>
+      <div id="f-url" class="hidden">
+        <label for="url">Enlace</label>
+        <input id="url" type="url" placeholder="https://...">
+      </div>
+      <button id="send" type="button">Enviar a mi WhatsApp</button>
+      <div id="sendmsg" class="msg"></div>
+    </div>
+    <div class="card">
+      <strong>Últimos pedidos</strong>
+      <ul id="jobs"></ul>
+    </div>
+    <div class="row">
+      <button class="sec" type="button" id="btn-unlink">Desvincular WhatsApp</button>
+      <button class="sec" type="button" data-logout>Cerrar sesión</button>
+    </div>
+  </section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+// ───── CONFIGURACIÓN (cambia solo estas 3 líneas) ─────
+const SUPABASE_URL = 'https://gvlgnbdrdbtvwkaynpko.supabase.co/'
+const SUPABASE_KEY = 'sb_publishable_WrCZ-C8VhfYTKvGzQq1UNw_D2nZ2qZY'
+const BOT_NUMBER   = '593981997240' // número del bot, con código de país y sin +
+// ──────────────────────────────────────────────────
+const DAILY_LIMIT = 10
+const MAX_MB = 50
+
+const $ = id => document.getElementById(id)
+const setMsg = (el, text, cls) => { el.textContent = text || ''; el.className = 'msg ' + (cls || '') }
+
+if (SUPABASE_URL.startsWith('PEGA') || SUPABASE_KEY.startsWith('PEGA')) {
+  document.querySelector('main').textContent = 'Falta configurar SUPABASE_URL y SUPABASE_KEY dentro de index.html.'
+  throw new Error('Sin configurar')
+}
+
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY)
+let user = null
+let profile = null
+let view = ''
+
+const KINDS = {
+  sticker:   { label: 'Sticker (imagen)', input: 'file', accept: 'image/*' },
+  stickeran: { label: 'Sticker animado (video o GIF)', input: 'file', accept: 'video/*,image/gif' },
+  gif:       { label: 'GIF (desde un video)', input: 'file', accept: 'video/*,image/gif' },
+  stickerau: { label: 'Sticker con audio (video, o imagen + audio)', input: 'file', accept: 'image/*,video/*' },
+  mp4:       { label: 'Descargar video (YouTube, TikTok, Instagram)', input: 'url' },
+  mp3:       { label: 'Descargar audio (YouTube, TikTok, Instagram)', input: 'url' }
+}
+const STATUS = { queued: 'En cola', processing: 'Procesando', done: 'Enviado ✅', failed: 'Falló' }
+
+const ERR_MAP = {
+  'Invalid login credentials': 'Correo o contraseña incorrectos',
+  'User already registered': 'Ese correo ya está registrado'
+}
+const niceErr = e => ERR_MAP[e?.message] || e?.message || String(e)
+
+function show(v) {
+  view = v
+  for (const id of ['auth', 'wait', 'link', 'main']) $(id).classList.toggle('hidden', id !== v)
+}
+
+async function auth(mode) {
+  const email = $('email').value.trim()
+  const password = $('pass').value
+  if (!email || password.length < 8) return setMsg($('authmsg'), 'Escribe tu correo y una contraseña de al menos 8 caracteres.', 'err')
+  setMsg($('authmsg'), 'Un momento...')
+  const { data, error } = mode === 'up'
+    ? await sb.auth.signUp({ email, password })
+    : await sb.auth.signInWithPassword({ email, password })
+  if (error) return setMsg($('authmsg'), niceErr(error), 'err')
+  if (mode === 'up' && !data.session) {
+    return setMsg($('authmsg'), 'Cuenta creada. Revisa tu correo para confirmarla y luego entra.', 'ok')
+  }
+  setMsg($('authmsg'), '')
+  refresh()
+}
+
+async function refresh() {
+  const { data: { session } } = await sb.auth.getSession()
+  user = session?.user || null
+  if (!user) { profile = null; return show('auth') }
+
+  const { data, error } = await sb.from('profiles')
+    .select('approved, wa_jid, link_code, link_expires').eq('id', user.id).maybeSingle()
+  if (error || !data) {
+    show('wait')
+    return
+  }
+  profile = data
+  if (!data.approved) return show('wait')
+  if (!data.wa_jid) {
+    if (view !== 'link') {
+      show('link')
+      const valid = data.link_code && new Date(data.link_expires) > new Date()
+      if (valid) showCode(data.link_code); else $('codebox').classList.add('hidden')
+      setMsg($('linkmsg'), '')
+    }
+    return
+  }
+  if (view !== 'main') { show('main'); onKind() }
+  loadUsage()
+  loadJobs()
+}
+
+function showCode(code) {
+  $('code').textContent = code
+  $('wa').href = 'https://wa.me/' + BOT_NUMBER + '?text=' + encodeURIComponent('VINCULAR ' + code)
+  $('codebox').classList.remove('hidden')
+}
+
+async function genCode() {
+  setMsg($('linkmsg'), 'Generando...')
+  const { data, error } = await sb.rpc('start_link')
+  if (error) return setMsg($('linkmsg'), niceErr(error), 'err')
+  setMsg($('linkmsg'), '')
+  showCode(data)
+}
+
+async function loadUsage() {
+  const { data, error } = await sb.rpc('my_usage')
+  if (error) return
+  $('usage').textContent = 'Hoy llevas ' + data + ' de ' + DAILY_LIMIT + ' pedidos.'
+}
+
+async function loadJobs() {
+  const { data, error } = await sb.from('jobs')
+    .select('id, kind, status, error, created_at')
+    .order('created_at', { ascending: false }).limit(10)
+  if (error) return
+  const ul = $('jobs')
+  ul.textContent = ''
+  if (!data.length) {
+    const li = document.createElement('li')
+    li.textContent = 'Todavía no has hecho pedidos.'
+    ul.appendChild(li)
+    return
+  }
+  for (const j of data) {
+    const li = document.createElement('li')
+    const a = document.createElement('span')
+    const b = document.createElement('span')
+    const hora = new Date(j.created_at).toLocaleTimeString('es-EC', { hour: '2-digit', minute: '2-digit' })
+    a.textContent = (KINDS[j.kind]?.label || j.kind) + ' · ' + hora
+    b.textContent = (STATUS[j.status] || j.status) + (j.status === 'failed' && j.error ? ' (' + j.error + ')' : '')
+    li.append(a, b)
+    ul.appendChild(li)
+  }
+}
+
+function onKind() {
+  const K = KINDS[$('kind').value]
+  $('f-file').classList.toggle('hidden', K.input !== 'file')
+  $('f-url').classList.toggle('hidden', K.input !== 'url')
+  $('f-audio').classList.toggle('hidden', $('kind').value !== 'stickerau')
+  if (K.accept) $('file').accept = K.accept
+  $('file').value = ''
+  $('audio').value = ''
+  setMsg($('sendmsg'), '')
+}
+
+async function upload(file) {
+  const ext = (file.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5) || 'bin'
+  const path = user.id + '/' + crypto.randomUUID() + '.' + ext
+  const { error } = await sb.storage.from('uploads')
+    .upload(path, file, { contentType: file.type || 'application/octet-stream', upsert: false })
+  if (error) throw error
+  return path
+}
+
+function checkSize(file) {
+  if (file.size > MAX_MB * 1024 * 1024) throw new Error('"' + file.name + '" pesa más de ' + MAX_MB + ' MB.')
+}
+
+async function submitJob() {
+  const kind = $('kind').value
+  const K = KINDS[kind]
+  const btn = $('send')
+  const uploaded = []
+  btn.disabled = true
+  try {
+    let url = null, f1 = null, f2 = null
+    if (K.input === 'url') {
+      url = $('url').value.trim()
+      if (!url) throw new Error('Pega un enlace.')
+    } else {
+      const file = $('file').files[0]
+      if (!file) throw new Error('Elige un archivo.')
+      checkSize(file)
+      const isImage = file.type
+        ? file.type.startsWith('image/')
+        : /\.(jpe?g|png|webp|bmp|heic)$/i.test(file.name)
+      const needsAudio = kind === 'stickerau' && isImage && file.type !== 'image/gif'
+      let audio = null
+      if (needsAudio) {
+        audio = $('audio').files[0]
+        if (!audio) throw new Error('Con una imagen tienes que subir también un audio.')
+        checkSize(audio)
+      }
+      setMsg($('sendmsg'), 'Subiendo archivo...')
+      f1 = await upload(file); uploaded.push(f1)
+      if (audio) { f2 = await upload(audio); uploaded.push(f2) }
+    }
+    setMsg($('sendmsg'), 'Enviando pedido...')
+    const { error } = await sb.rpc('create_job', { p_kind: kind, p_url: url, p_file: f1, p_file2: f2 })
+    if (error) throw error
+    $('file').value = ''; $('audio').value = ''; $('url').value = ''
+    setMsg($('sendmsg'), 'Pedido enviado ✅ Te llegará por WhatsApp en unos momentos.', 'ok')
+    loadUsage(); loadJobs()
+  } catch (e) {
+    if (uploaded.length) { try { await sb.storage.from('uploads').remove(uploaded) } catch {} }
+    setMsg($('sendmsg'), niceErr(e), 'err')
+  } finally {
+    btn.disabled = false
+  }
+}
+
+// ───── Eventos ─────
+for (const [k, v] of Object.entries(KINDS)) {
+  const o = document.createElement('option')
+  o.value = k
+  o.textContent = v.label
+  $('kind').appendChild(o)
+}
+$('kind').onchange = onKind
+$('btn-in').onclick = () => auth('in')
+$('btn-up').onclick = () => auth('up')
+$('btn-code').onclick = genCode
+$('send').onclick = submitJob
+$('btn-unlink').onclick = async () => {
+  if (!confirm('¿Desvincular tu WhatsApp?')) return
+  await sb.rpc('unlink_wa')
+  view = ''
+  refresh()
+}
+document.querySelectorAll('[data-logout]').forEach(b => { b.onclick = () => sb.auth.signOut() })
+sb.auth.onAuthStateChange((event, session) => {
+  const id = session?.user?.id || null
+  if (event === 'SIGNED_OUT' || id !== (user?.id || null)) { view = ''; refresh() }
+})
+
+setInterval(() => {
+  if (!user || document.hidden) return
+  refresh()
+}, 5000)
+
+refresh()
+</script>
+</body>
+</html>
